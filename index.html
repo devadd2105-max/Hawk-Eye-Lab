@@ -16,6 +16,7 @@
   <nav class="tabs" role="tablist" aria-label="Mode">
     <button role="tab" id="tab-lab" aria-selected="true" data-mode="lab">Lab</button>
     <button role="tab" id="tab-challenge" aria-selected="false" data-mode="challenge">Make the call</button>
+ <button role="tab" id="tab-match" aria-selected="false" data-mode="match">Match Day</button>
     <button role="tab" id="tab-how" aria-selected="false" data-mode="how">How it works</button>
   </nav>
 </header>
@@ -33,6 +34,33 @@
       <button id="btnLink" class="ghost" title="Copy a link to this delivery">Copy link</button>
     </div>
     <div id="sliders"></div>
+  </aside>
+
+  <!-- Match Day: scoreboard and commentary -->
+  <aside class="panel matchside" id="matchSide" aria-label="Match Day">
+    <div id="mSetup">
+      <h2>Match Day</h2>
+      <p class="small">A short innings is simulated ball by ball, and <b>you're the umpire</b>. Every decision comes to you: LBW, caught behind, run outs and stumpings, no-balls, wides, ball tampering, illegal fielding and boundary catches. The third umpire checks every call, and you get a report at the end.</p>
+      <div class="ctl inline"><label for="mOversSel">Match length</label>
+        <select id="mOversSel"><option value="2">2 overs (quick)</option><option value="3" selected>3 overs</option><option value="5">5 overs</option></select></div>
+      <button class="primary wide" id="mStart">Start the match ▸</button>
+      <p class="small muted">The scorecard follows the correct decision, as if every mistake were fixed on review. Your accuracy is what's graded.</p>
+    </div>
+    <div id="mLive" hidden>
+      <div class="score">
+        <div class="teams" id="mTeams"></div>
+        <div class="scoreline"><b id="mScore">0/0</b><span id="mOvers"></span></div>
+        <div class="small" id="mRR"></div>
+        <div class="batters" id="mBatters"></div>
+        <div class="small" id="mBowler"></div>
+        <div class="overballs" id="mOver" aria-label="This over"></div>
+      </div>
+      <div class="umpline"><span>Your umpiring</span><b id="mUmp">No decisions yet</b></div>
+      <label class="chk"><input type="checkbox" id="mFast"> Fast-forward routine balls</label>
+      <h2>Commentary</h2>
+      <ol class="log" id="mLog" aria-live="polite"></ol>
+      <button class="ghost" id="mEnd">End innings now</button>
+    </div>
   </aside>
 
   <!-- 3D view -->
@@ -57,6 +85,8 @@
       </div>
       <div class="hint" id="hint">Drag to orbit · scroll or pinch to zoom</div>
       <div class="banner" id="banner" hidden></div>
+      <canvas id="incident" hidden role="img" aria-label="Replay of the incident to judge"></canvas>
+      <div class="report" id="report" hidden></div>
     </div>
     <div class="playbar">
       <button id="btnPlay" class="primary">▶ Play</button>
@@ -96,10 +126,30 @@
       <div class="cresult" id="cResult" aria-live="polite"></div>
       <div class="cscore"><span id="cScore">0 / 0</span><span id="cStreak"></span><button id="btnNext" class="primary" hidden>Next ball ▸</button></div>
     </div>
+    <!-- Match Day decisions -->
+    <div class="challenge matchbar" id="matchBar" hidden>
+      <div class="mhead"><b id="mTitle">Match Day</b><span id="mPrompt"></span></div>
+      <div class="mclip" id="mClip" hidden>
+        <button class="ghost" id="mReplay" title="Replay from the start">⟲</button>
+        <button class="ghost" id="mBack" title="Back one frame (,)">◀</button>
+        <button class="ghost" id="mPlay" title="Play or pause">▶</button>
+        <button class="ghost" id="mFwd" title="Forward one frame (.)">▶|</button>
+        <label class="sr" for="mScrub">Replay position</label><input type="range" id="mScrub" min="0" max="1000" value="0">
+        <label class="sr" for="mSpeed">Replay speed</label>
+        <select id="mSpeed"><option value="1">1×</option><option value="0.5" selected>½×</option><option value="0.25">¼×</option><option value="0.1">⅒×</option></select>
+      </div>
+      <div class="cbtns" id="mBtns"></div>
+      <div class="cresult" id="mResult" aria-live="polite"></div>
+      <div class="cscore"><span class="small muted">Decision buttons unlock once you've watched the clip. Step frame by frame with , and .</span><button id="mNext" class="primary" hidden>Next ball ▸</button></div>
+    </div>
   </section>
 
   <!-- decision + numbers -->
   <aside class="panel side" aria-label="Review and physics readouts">
+    <div class="card" id="tuCard">
+      <h2>Third umpire</h2>
+      <p class="small" id="tuText">No decision pending.</p>
+    </div>
     <div class="drs" id="drs" aria-live="polite">
       <div class="drs-head"><span>DRS · LBW</span><span id="onfield" class="chip"></span></div>
       <div class="drs-row" id="r-edge"><span>Ultra-edge</span><b>—</b></div>
@@ -166,8 +216,21 @@
     <h3>7. Why umpire's call exists</h3>
     <p>Tracking is not exact. The lab adds a set tracking error σ to the measured impact position, and an error in the measured direction of about √2·σ/<i>L</i>, where <i>L</i> is how far the ball travelled between pitching and impact. A yorker or a ball that hits the pad just after pitching gives a short <i>L</i>, so the direction is less certain and the cloud of possible paths at the stumps spreads out. Turn on <b>Error cloud</b> to see 240 such paths and how many of them hit. The error size is a slider here, not a published Hawk-Eye figure.</p>
 
+    <h3>8. Match Day: the other decisions</h3>
+    <p>Match Day simulates a short innings. Routine balls go by as commentary, and every decision comes to you. The scorecard follows the correct ruling; your accuracy is graded per decision type in the report at the end. The rules each scene tests:</p>
+    <ul>
+      <li><b>No-ball, front foot (Law 21.5):</b> some part of the front foot, grounded or raised, must land behind the popping crease, which is the back edge of the white line. A heel on the line with nothing behind it is a no-ball.</li>
+      <li><b>No-ball, height (Law 41.7):</b> a full toss that passes the batter above waist height (standing upright at the crease) without bouncing.</li>
+      <li><b>Wide (Law 22):</b> out of reach of a normal shot. In one-day cricket the off-side guideline is about 0.9 m from middle stump, and anything down the leg side that misses the batter is wide. A ball that hits the pad is not a wide, and neither is one the batter moved away from.</li>
+      <li><b>Caught behind (Law 33):</b> bat or glove first, then a clean catch. Ultra-edge spikes in the frame the ball passes the bat for an edge; a broad, late spike is bat hitting pad. A ball that touches the ground before the gloves is not a catch.</li>
+      <li><b>Run out and stumped (Laws 30, 38, 39):</b> the wicket is broken when a bail is completely removed. The batter is in only if some part of the bat or body is grounded behind the popping crease; on the line is out. A batter who is running or diving and has grounded the bat beyond the crease stays in if it bounces up. That protection doesn't apply to a foot in the air at a stumping.</li>
+      <li><b>Ball tampering (Law 41.3 and ICC playing conditions):</b> polishing on clothing and using sweat are fine. Saliva (banned by the ICC since 2022), lifting the seam, scratching or scuffing the ball, and artificial substances cost five penalty runs.</li>
+      <li><b>Fielding and handling (Laws 28, 34, 37):</b> stopping the ball with a cap, or the ball hitting a helmet left on the ground, is five penalty runs. A batter who knocks the ball away with a hand that isn't holding the bat is out, obstructing the field; doing it with the bat to protect the wicket is allowed.</li>
+      <li><b>Boundary (Law 19):</b> a fielder touching the rope while holding the ball makes it six. The ball can be tossed up from inside, and caught again once the fielder is grounded back inside. A ball that lands inside the rope before crossing is four.</li>
+    </ul>
+
     <h3>Not modelled</h3>
-    <p>Wind, ball wear changing during flight, spin decay in the air, the batter's bat, no-balls, and the ball deforming at the bounce. The batter is a simple block: legs and pads up to 1.55 m. The Laws and playing conditions should be checked against the current ICC documents for anything official.</p>
+    <p>Wind, ball wear changing during flight, spin decay in the air, and the ball deforming at the bounce. The Match Day scenes are drawn diagrams, not physics simulations. The batter is a simple block: legs and pads up to 1.55 m. The Laws and playing conditions should be checked against the current ICC documents for anything official.</p>
     <p class="small">Unit tests for the physics and the review rules are in <code>tests/</code> (run <code>node tests/run.js</code>).</p>
   </article>
 </section>
@@ -184,6 +247,8 @@
 <script src="js/sound.js"></script>
 <script src="js/render.js"></script>
 <script src="js/panels.js"></script>
+<script src="js/scenes.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/match.js"></script>
 </body>
 </html>

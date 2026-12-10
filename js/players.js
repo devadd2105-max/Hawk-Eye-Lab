@@ -199,7 +199,7 @@
     let bz, bx = P.releaseX - 0.2 * scale;
     if (t <= 0) bz = shoulderZ + vRun * t;
     else bz = shoulderZ + vRun * 0.45 * (1 - Math.exp(-t / 0.45));
-    if (t > 0) bx += side * 1.4 * smooth(t / 0.9);
+    if (t > 0) bx += side * 2.8 * smooth(t / 0.7);   // peel off the pitch, out of the umpire's line of sight
     const f = [0, 0, 1];
     // running legs
     const phase = (t < -0.35 ? t * vRun * 1.6 : 0);

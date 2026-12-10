@@ -55,6 +55,9 @@
   let stage = 'umpire';
   let fielderId = 'keeper';
   const ctl = {};
+  let matchHook = null, savedStage = null;
+  function inCall() { return mode === 'challenge' || (mode === 'match' && !!matchHook); }
+  function say(h) { if (matchHook) matchHook.say(h); else $('cResult').innerHTML = h; }
 
   // ---------- controls ----------
   function buildControls() {
@@ -155,10 +158,10 @@
   }
 
   // ---------- cameras ----------
-  function inBlindStage() { return mode === 'challenge' && !challenge.answered && stage !== 'drs'; }
+  function inBlindStage() { return inCall() && !challenge.answered && stage !== 'drs'; }
   function applyCamera(instant) {
     let name = labView;
-    if (mode === 'challenge') {
+    if (inCall()) {
       if (challenge.answered || stage === 'drs') name = 'hawk';
       else name = stage === 'umpire' ? 'umpire' : 'f:' + fielderId;
     }
@@ -173,11 +176,11 @@
     view.people = !players ? 'none' : name === 'hawk' ? 'ghost' : 'full';
     const blind = inBlindStage();
     view.showTrack = !blind;
-    view.showPred = !(mode === 'challenge' && !challenge.answered);
+    view.showPred = !(inCall() && !challenge.answered);
     document.querySelectorAll('.viewbar button').forEach(b => b.classList.toggle('on', mode === 'lab' && b.dataset.view === name));
     $('fielderView').classList.toggle('on', mode === 'lab' && name.startsWith('f:'));
     if (!(mode === 'lab' && name.startsWith('f:'))) $('fielderView').value = '';
-    $('soundCard').hidden = mode === 'challenge' && !challenge.answered && stage === 'fielder';
+    $('soundCard').hidden = inCall() && !challenge.answered && stage === 'fielder';
   }
   function buildFielderLists() {
     const field = HE.fieldFor(D);
@@ -196,7 +199,7 @@
   // ---------- panels ----------
   function refreshPanels() {
     if (!D) return;
-    const hidden = mode === 'challenge' && !challenge.answered;
+    const hidden = inCall() && !challenge.answered;
     HE.showDRS(D, hidden ? 0 : anim.steps);
     const blind = hidden && stage !== 'drs';
     const hideD = Object.assign({}, D, { mc: null, atStumps: null, _hide: true });
@@ -216,7 +219,7 @@
   function drawSoundPanel() {
     if (!D || $('soundCard').hidden) return;
     const ti = D.struck ? D.impact.t : (D.atStumps ? D.atStumps.t : 0.5);
-    const zoom = !anim.playing && anim.t >= anim.T && !(mode === 'challenge' && !challenge.answered);
+    const zoom = !anim.playing && anim.t >= anim.T && !(inCall() && !challenge.answered);
     if (zoom) HE.drawSound($('sound'), D, ti - 0.025, ti + 0.025, Infinity, { markImpact: true, label: 'Ultra-edge, zoomed: 50 ms around the ball reaching the batter' });
     else HE.drawSound($('sound'), D, ti - 0.45, ti + 0.2, anim.t, { label: 'Sound (stump microphone)' });
   }
@@ -228,7 +231,7 @@
     anim.playing = true; anim.t = anim.T0; anim.hold = 0; anim.steps = 0; anim.stepTimer = 0; anim.played = new Set();
     view.cloudOn = false; view.umpOut = false;
     anim.stopAt = null;
-    if (mode === 'challenge' && !challenge.answered) {
+    if (inCall() && !challenge.answered) {
       anim.stopAt = stage === 'drs' && D.struck ? D.impact.t + 1e-6 : D.actual[D.actual.length - 1].t;
       setCallButtons(false);
     }
@@ -283,7 +286,7 @@
     view.umpOut = !!D.verdict.out;
     if (D.struck) showBanner(D.verdict.out ? 'OUT' : 'NOT OUT', D.verdict.uc ? "UMPIRE'S CALL" : '');
     else showBanner(D.verdict.bowled ? 'BOWLED' : 'MISSED');
-    if (mode === 'challenge' && challenge.answered && !challenge.scored) scoreAnswer();
+    if (inCall() && challenge.answered && !challenge.scored) scoreAnswer();
     refreshPanels();
   }
   function showBanner(main, sub) {
@@ -329,6 +332,7 @@
   }
   function setCallButtons(on) {
     $('cBtns').querySelectorAll('button').forEach(b => { b.disabled = !on || challenge.answered; });
+    if (matchHook && matchHook.enable) matchHook.enable(on && !challenge.answered);
   }
   function stageButtons() {
     document.querySelectorAll('[data-stage]').forEach(b => b.classList.toggle('on', b.dataset.stage === stage));
@@ -372,8 +376,8 @@
       const d = HE.deliver(Object.assign({}, D.P, { onField: call }));
       D = d; view.setDelivery(D); anim.T = endTime(D);
       anim.t = Math.min(t, D.struck ? D.impact.t : t);
-      $('cResult').innerHTML = 'You gave it <b>' + (call === 'out' ? 'OUT' : 'NOT OUT') + '</b>. Sending it to DRS…';
-    } else $('cResult').textContent = 'Reviewing…';
+      say('You gave it <b>' + (call === 'out' ? 'OUT' : 'NOT OUT') + '</b>. Sending it to DRS…');
+    } else say('Reviewing…');
     applyCamera(false);
     // replay the end of the delivery from impact with the prediction
     anim.t = D.struck ? Math.max(0, D.impact.t - 0.25) : anim.t;
@@ -383,6 +387,12 @@
   }
   function scoreAnswer() {
     challenge.scored = true;
+    if (matchHook) {
+      const v0 = D.verdict, yours = challenge.call === 'out', ok0 = v0.out === yours;
+      const res0 = v0.uc ? "umpire's call, so your decision stands" : ok0 ? 'decision stands' : 'decision overturned';
+      matchHook.done(ok0, 'You gave it ' + (yours ? 'OUT' : 'NOT OUT') + '. DRS: ' + (v0.out ? 'OUT' : 'NOT OUT') + ', ' + res0 + '. ' + v0.why, D);
+      return;
+    }
     const sc = challenge.scores[stage];
     const v = D.verdict;
     let ok, msg;
@@ -409,13 +419,16 @@
   function setMode(m) {
     if (m === mode) return;
     if (mode === 'lab') labP = Object.assign({}, P);
+    if (mode === 'match') { matchHook = null; if (savedStage) { stage = savedStage; savedStage = null; } if (HE.Match) HE.Match.leave(); }
     mode = m;
-    document.body.classList.remove('mode-lab', 'mode-challenge', 'mode-how');
+    document.body.classList.remove('mode-lab', 'mode-challenge', 'mode-how', 'mode-match');
     document.body.classList.add('mode-' + m);
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === m ? 'true' : 'false'));
     $('how').hidden = m !== 'how';
     $('challengeBar').hidden = m !== 'challenge';
+    $('matchBar').hidden = m !== 'match';
     if (m === 'challenge') newBall();
+    if (m === 'match' && HE.Match) HE.Match.enter();
     if (m === 'lab') { if (labP) P = labP; syncControls(); recompute(); }
     if (m !== 'how') requestAnimationFrame(() => { view.dirty = true; if (D) refreshPanels(); });
   }
@@ -446,7 +459,7 @@
     if (!D) return;
     anim.playing = false;
     let t = anim.T0 + (anim.T - anim.T0) * e.target.value / 1000;
-    if (mode === 'challenge' && !challenge.answered && anim.stopAt != null) t = Math.min(t, anim.stopAt);
+    if (inCall() && !challenge.answered && anim.stopAt != null) t = Math.min(t, anim.stopAt);
     anim.t = t;
     anim.steps = t >= anim.T ? STEPS : 0;
     view.cloudOn = anim.steps >= STEPS;
@@ -476,8 +489,29 @@
   window.addEventListener('resize', () => { view.dirty = true; if (D) refreshPanels(); });
   document.addEventListener('keydown', e => {
     if (e.target.matches('input, select, textarea, button')) return;
-    if (e.code === 'Space') { e.preventDefault(); play(); }
+    if (e.code === 'Space' && !(mode === 'match' && !matchHook)) { e.preventDefault(); play(); }
   });
   requestAnimationFrame(frame);
-  window.HEL = { get D() { return D; }, get P() { return P; }, anim, view, setMode, play, answer, get stage() { return stage; }, setStage: s => { stage = s; stageButtons(); newBall(); } };
+  // ---------- hooks for Match Day ----------
+  function matchLBW(d, hook) {
+    if (!savedStage) savedStage = stage;
+    matchHook = hook; stage = 'umpire';
+    challenge.answered = false; challenge.scored = false; challenge.call = null;
+    d.P.onField = 'notout';
+    if (anim.speed < 0.5) { anim.speed = 0.5; $('speed').value = '0.5'; }
+    setDelivery(d);
+    play();
+  }
+  function matchIdle(d) {
+    matchHook = null;
+    if (d) { D = d; view.setDelivery(D); anim.T = endTime(D); anim.T0 = -HE.preRoll(D); }
+    anim.playing = false; anim.t = -0.9; view.time = -0.9;
+    view.setView('ground'); view.hideId = null;
+    view.people = $('showPlayers').checked ? 'full' : 'none';
+    view.showTrack = false; view.showPred = false; view.umpOut = false; view.cloudOn = false;
+    $('banner').hidden = true;
+    view.dirty = true;
+  }
+  window.HEL = {
+    matchLBW, matchIdle, get matchHook() { return matchHook; }, get mode() { return mode; }, get D() { return D; }, get P() { return P; }, anim, view, setMode, play, answer, get stage() { return stage; }, setStage: s => { stage = s; stageButtons(); newBall(); } };
 })();

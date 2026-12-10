@@ -15,7 +15,7 @@ Sister projects: [Wobble Cricket](https://github.com/devadd2105-max/Wobble-Crick
   back-spin and rpm), the pitch (seam deviation, bounce, grip) and the batter (right or left-handed, how far down
   the pitch they are struck, where their front pad is, shot or no shot). Changes redraw at once; **Play** replays the
   ball at ¼ speed (or ½×, 1×, ⅒×) and then runs the review step by step.
-- **Five cameras:** Hawk-Eye, behind the bowler, side on, pitch map (from above) and the batter's end. Drag to
+- **Cameras:** Hawk-Eye, behind the bowler, side on, pitch map, batter's end, whole ground, umpire and any fielder. Drag to
   orbit, scroll or pinch to zoom.
 - **DRS panel:** Pitching, Impact and Wickets lights in green, red or amber, the final call, whether it was
   overturned, and whether the review is kept.
@@ -24,8 +24,18 @@ Sister projects: [Wobble Cricket](https://github.com/devadd2105-max/Wobble-Crick
 - **Path charts:** height, line and speed down the pitch, tracked (solid) and predicted (dashed).
 - **Physics readouts:** the forces at release in newtons, movement in the air and off the pitch, speed and kinetic
   energy before and after the bounce.
-- **Third umpire:** random deliveries that hit the pad. The replay stops at impact; you call OUT, NOT OUT or
-  UMPIRE'S CALL, then see the projection. Score and streak are saved on your device.
+- **Players on the field:** batter (stride, backlift, shot or padding up), bowler (run-up, arm, follow-through),
+  wicketkeeper, a pace or spin field, and both umpires, inside an oval ground with sight screens.
+- **Sound trace:** a stump-microphone trace with foot, pad, bat and stump sounds, then a zoomed Ultra-edge view.
+  Inside edges onto the pad can be set in the Lab ("Bat contact").
+- **Make the call, three stages:** (1) **Umpire's eyes** from the bowler's end, with the sound trace;
+  (2) **Keeper / fielder** from any fielder's position; (3) **DRS**, where the replay stops at impact and you predict
+  the review. In stages 1 and 2 your call becomes the on-field decision and DRS reviews it. Scores are kept per stage.
+- **Match Day:** a 2, 3 or 5-over innings with a scoreboard and ball-by-ball commentary. You umpire every decision:
+  LBW (3D, checked by DRS), caught behind (overhead view, keeper cam and Ultra-edge), run outs and stumpings
+  (frame-by-frame), front-foot and height no-balls, wides, ball tampering (saliva, seam lifting, scuffing,
+  substances, or legal polishing), illegal fielding (cap, helmet), obstructing the field, and boundary catches.
+  The third umpire explains each ruling with the Law number, and a report at the end grades you by decision type.
 - **Presets** (inswinging yorker, outswinger, nip-backer, off-break, leg-break from round the wicket, top-spinner,
   reverse swing, short ball, angled in from wide) and **Copy link** to share any delivery.
 
@@ -67,10 +77,14 @@ ball tracking fits paths to camera data; this lab generates the path from forces
 ## Files
 - `js/physics.js` forces, Runge–Kutta integration, bounce, aiming
 - `js/drs.js` deliveries, the three LBW checks, the verdict, the error cloud, presets, random balls
-- `js/render.js` the 3D view (canvas, own camera and clipping)
+- `js/players.js` batter, bowler, field placings, umpires and camera positions
+- `js/sound.js` the stump-microphone trace and sounds
+- `js/render.js` the 3D view (canvas, own camera and clipping), stadium and players
 - `js/panels.js` DRS panel, zones, charts, readouts
-- `js/ui.js` controls, playback, the challenge, links
-- `tests/run.js` 51 unit tests: `node tests/run.js`
+- `js/scenes.js` Match Day decision scenes and their rulings
+- `js/match.js` Match Day innings, scoreboard, commentary and report
+- `js/ui.js` controls, playback, the three call stages, links
+- `tests/run.js` 79 unit tests: `node tests/run.js`
 
 Not affiliated with Hawk-Eye Innovations or the ICC.
 

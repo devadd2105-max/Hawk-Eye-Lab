@@ -6,7 +6,8 @@ const path = require('path');
 const ctx = { console, Math };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-for (const f of ['physics', 'drs']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f + '.js'), 'utf8'), ctx);
+ctx.window = ctx;
+for (const f of ['physics', 'drs', 'players', 'scenes', 'match']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', f + '.js'), 'utf8'), ctx);
 const HE = ctx.HE, C = HE.C;
 
 let pass = 0, fail = 0;
@@ -141,6 +142,50 @@ console.log('Every preset and random deliveries');
   check('25 random challenge balls all strike the batter', ok === 25, ok);
   const a = HE.deliver(HE.PRESETS[0].p), b = HE.deliver(HE.PRESETS[0].p);
   check('deliveries are deterministic', a.atStumps.p[0] === b.atStumps.p[0] && a.mc.hitting === b.mc.hitting);
+}
+
+console.log('Match Day scenes');
+{
+  const grad = { addColorStop() {} };
+  const g = new Proxy({}, { get: (o, k) => k === 'measureText' ? () => ({ width: 40 }) : k === 'createLinearGradient' ? () => grad : (k in o ? o[k] : () => {}), set: (o, k, v) => { o[k] = v; return true; } });
+  const r = HE.rng(11);
+  for (const [k, sc] of Object.entries(HE.SCENES)) {
+    let truthOk = true, drawOk = true, kinds = new Set();
+    for (let i = 0; i < 120; i++) {
+      const d = sc.gen(r);
+      kinds.add(d.truth);
+      if (!sc.opts(d).some(o => o.id === d.truth) || !sc.explain(d)) truthOk = false;
+      try { for (const f of [0, 0.5, 1]) sc.draw(g, 800, 450, d, d.dur * f, f === 1); } catch (e) { drawOk = false; }
+    }
+    check(k + ': correct answer is always one of the buttons', truthOk);
+    check(k + ': draws at every stage without errors', drawOk);
+    check(k + ': both kinds of answer come up', kinds.size >= 2, [...kinds].join(','));
+  }
+  // rule edge cases
+  const nb = HE.SCENES.noball;
+  check('heel on the line is a no-ball', nb.explain({ v: 'foot', hx: 0.02, truth: 'nb' }).startsWith('No-ball'));
+  const ro = HE.SCENES.runout;
+  check('bat bouncing up after grounding is not out', ro.explain({ v: 'bounce', m: 0, truth: 'notout' }).startsWith('Not out'));
+  check('foot in the air when stumped is out', ro.explain({ v: 'lift', m: 0, truth: 'out' }).startsWith('Out'));
+}
+console.log('Match Day engine');
+{
+  const T = HE.Match._test;
+  let allKinds = true, finishes = true, balls = true;
+  for (let m = 0; m < 20; m++) {
+    const st = T.newMatch(2 + (m % 4), 500 + m);
+    if (new Set(st.plan.values()).size < 8) allKinds = false;
+    let guard = 0;
+    while (!st.done && guard++ < 400) {
+      const kind = st.plan.get(st.balls);
+      if (kind) { st.plan.delete(st.balls); T.applyTruth(st, T.makeIncident(st, kind)); } else T.routine(st);
+    }
+    if (!st.done) finishes = false;
+    if (st.balls > st.legal || (st.wkts < 10 && st.balls !== st.legal)) balls = false;
+  }
+  check('every match schedules all eight decision types', allKinds);
+  check('every innings finishes', finishes);
+  check('innings length matches the overs chosen', balls);
 }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
