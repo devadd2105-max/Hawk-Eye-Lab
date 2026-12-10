@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hawk-Eye Lab — cricket ball tracking physics</title>
+<meta name="description" content="A physics simulator for cricket ball tracking: set swing, seam, spin and bounce, watch the path in 3D and make LBW calls the way DRS does.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5" fill="#e0453a"/><path d="M2 16h7M23 16h7M16 2v7M16 23v7" stroke="currentColor" stroke-width="2"/></svg>
+    <div><h1>Hawk-Eye Lab</h1><p>Cricket ball tracking, from first principles</p></div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Mode">
+    <button role="tab" id="tab-lab" aria-selected="true" data-mode="lab">Lab</button>
+    <button role="tab" id="tab-challenge" aria-selected="false" data-mode="challenge">Third umpire</button>
+    <button role="tab" id="tab-how" aria-selected="false" data-mode="how">How it works</button>
+  </nav>
+</header>
+
+<main class="layout" id="layout">
+  <!-- controls -->
+  <aside class="panel controls" id="controls" aria-label="Delivery settings">
+    <div class="row presets">
+      <label for="preset">Preset</label>
+      <select id="preset"></select>
+    </div>
+    <div class="btnrow">
+      <button id="btnRandom" class="ghost" title="Random delivery that hits the pad">Random</button>
+      <button id="btnReset" class="ghost">Reset</button>
+      <button id="btnLink" class="ghost" title="Copy a link to this delivery">Copy link</button>
+    </div>
+    <div id="sliders"></div>
+  </aside>
+
+  <!-- 3D view -->
+  <section class="stage" aria-label="3D ball tracking view">
+    <div class="viewbar" role="group" aria-label="Camera">
+      <button data-view="hawk" class="on">Hawk-Eye</button>
+      <button data-view="broadcast">Behind bowler</button>
+      <button data-view="side">Side on</button>
+      <button data-view="top">Pitch map</button>
+      <button data-view="batter">Batter's end</button>
+    </div>
+    <div class="canvaswrap">
+      <canvas id="view3d" aria-label="3D view of the pitch and the ball's path" role="img"></canvas>
+      <div class="legend">
+        <span><i class="sw real"></i>Tracked path</span>
+        <span><i class="sw pred"></i>Predicted path</span>
+        <span><i class="sw zone"></i>Pitching zone</span>
+      </div>
+      <div class="hint" id="hint">Drag to orbit · scroll or pinch to zoom</div>
+      <div class="banner" id="banner" hidden></div>
+    </div>
+    <div class="playbar">
+      <button id="btnPlay" class="primary">▶ Play</button>
+      <label class="sr" for="scrub">Timeline</label>
+      <input type="range" id="scrub" min="0" max="1000" value="1000">
+      <label for="speed" class="sr">Playback speed</label>
+      <select id="speed">
+        <option value="1">1×</option>
+        <option value="0.5">½×</option>
+        <option value="0.25" selected>¼×</option>
+        <option value="0.1">⅒×</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="showBatter" checked> Batter</label>
+      <label class="chk"><input type="checkbox" id="showCloud" checked> Error cloud</label>
+    </div>
+
+    <!-- challenge bar -->
+    <div class="challenge" id="challengeBar" hidden>
+      <div class="cinfo" id="cInfo"></div>
+      <div class="cbtns" id="cBtns">
+        <button data-call="out" class="call out">OUT</button>
+        <button data-call="notout" class="call notout">NOT OUT</button>
+        <button data-call="uc" class="call uc">UMPIRE'S CALL</button>
+      </div>
+      <div class="cresult" id="cResult" aria-live="polite"></div>
+      <div class="cscore"><span id="cScore">0 / 0</span><span id="cStreak"></span><button id="btnNext" class="primary" hidden>Next ball ▸</button></div>
+    </div>
+  </section>
+
+  <!-- decision + numbers -->
+  <aside class="panel side" aria-label="Review and physics readouts">
+    <div class="drs" id="drs" aria-live="polite">
+      <div class="drs-head"><span>DRS · LBW</span><span id="onfield" class="chip"></span></div>
+      <div class="drs-row" id="r-pitch"><span>Pitching</span><b>—</b></div>
+      <div class="drs-row" id="r-impact"><span>Impact</span><b>—</b></div>
+      <div class="drs-row" id="r-wickets"><span>Wickets</span><b>—</b></div>
+      <div class="drs-verdict" id="verdict">—</div>
+      <p class="why" id="why"></p>
+    </div>
+    <div class="card">
+      <h2>At the stumps</h2>
+      <canvas id="zones" width="320" height="200" role="img" aria-label="Impact and wicket zones with the ball's position"></canvas>
+      <p class="small" id="mcText"></p>
+    </div>
+    <div class="card">
+      <div class="charthead"><h2>Path</h2>
+        <div class="seg" role="group" aria-label="Chart"><button data-chart="h" class="on">Height</button><button data-chart="x">Line</button><button data-chart="v">Speed</button></div>
+      </div>
+      <canvas id="chart" width="320" height="170" role="img" aria-label="Chart of the ball's path"></canvas>
+    </div>
+    <div class="card">
+      <h2>Physics</h2>
+      <dl class="stats" id="stats"></dl>
+    </div>
+  </aside>
+</main>
+
+<section class="how" id="how" hidden>
+  <article>
+    <h2>How Hawk-Eye Lab works</h2>
+    <p>Real ball tracking uses several high-speed cameras to find the ball in each frame, fits a path through those points, then projects the path on from where it hit the batter. This lab does the same job the other way round: it <em>creates</em> the flight from the forces on the ball, then reviews it with the DRS rules. Everything below is the model the code actually runs.</p>
+
+    <h3>1. Forces in flight</h3>
+    <p>The ball (mass <i>m</i> = 0.160 kg, radius <i>r</i> = 3.6 cm, cross-section <i>A</i> = π<i>r</i>²) feels four forces. Newton's second law, <b>F</b> = <i>m</i><b>a</b>, is solved with a fourth-order Runge–Kutta step every 0.5 ms.</p>
+    <ul class="eq">
+      <li><b>Weight</b>: <i>W</i> = <i>mg</i>, straight down.</li>
+      <li><b>Drag</b>: <i>F</i><sub>D</sub> = ½ρ<i>C</i><sub>D</sub><i>Av</i>², opposite to the velocity (ρ = 1.20 kg/m³, <i>C</i><sub>D</sub> = 0.36).</li>
+      <li><b>Swing</b>: <i>F</i><sub>S</sub> = ½ρ<i>C</i><sub>S</sub><i>Av</i>², sideways and horizontal. The seam trips the air on one side into turbulence, so the two sides separate at different points and the pressure is lower on one side. <i>C</i><sub>S</sub> is the swing slider. With an old ball above 35 m/s (126 km/h) the force flips: reverse swing.</li>
+      <li><b>Magnus</b>: <i>F</i><sub>M</sub> = ½ρ<i>C</i><sub>L</sub><i>Av</i>² along <b>ω</b> × <b>v</b>, where <i>C</i><sub>L</sub> = 0.30 × (<i>rω</i>/<i>v</i>), capped at 0.25. Top-spin makes the ball dip; back-spin makes it float. Sidespin about the line of flight gives no Magnus force at all, which is why a big-turning ball can drift very little in the air.</li>
+    </ul>
+
+    <h3>2. The bounce</h3>
+    <p>The bounce is an impulse. Vertically, <i>v</i><sub>y</sub>′ = −<i>e v</i><sub>y</sub>, with <i>e</i> the coefficient of restitution (pitch hardness). Along the ground, friction acts against the slip of the contact point, <b>u</b> = <b>v</b> + <b>ω</b> × (−<i>r</i><b>ŷ</b>). The friction impulse is at most μ times the normal impulse <i>J</i><sub>n</sub> = <i>m</i>(1 + <i>e</i>)|<i>v</i><sub>y</sub>|, and never more than the (2/7)<i>m</i>|<b>u</b>| that would stop the slip completely for a solid sphere (moment of inertia ⅖<i>mr</i>²). That is where spin turns into turn: a spinning ball's contact point is moving sideways, friction pushes back, and the ball changes direction. A grippy (high μ) surface turns it more. Seam movement is a set deviation angle on landing, because it depends on how the seam happens to land.</p>
+    <p>The Physics panel shows the kinetic energy before and after the bounce, counting both ½<i>mv</i>² and ½<i>Iω</i>², so you can see how much the pitch takes out.</p>
+
+    <h3>3. Aiming</h3>
+    <p>You set where the ball should pitch (length and line). The code finds the release angles that land it there with Newton's method, with the full physics on, so the swing happens <em>before</em> the spot you chose, like a bowler aiming for a mark.</p>
+
+    <h3>4. The LBW review</h3>
+    <p>When the ball strikes the batter, the tracked path stops. The prediction carries on from the impact point with the same physics, to the stumps. Then three checks, from the ICC's DRS playing conditions:</p>
+    <ul>
+      <li><b>Pitching</b>: where the <em>centre</em> of the ball landed, against the pitching zone (the strip between the outer edges of the stumps). Outside leg is not out. There is no umpire's call on pitching.</li>
+      <li><b>Impact</b>: where the ball first struck the batter. If at least half the ball is in line, it is in line; if some of it but less than half, it is umpire's call; outside leg is not out; outside off is not out only if the batter played a shot.</li>
+      <li><b>Wickets</b>: the wicket zone runs from the outer edge of off stump to the outer edge of leg stump, and from the ground to the top of the bails. Half the ball or more inside it is hitting; touching it with less than half is umpire's call; not touching it is missing.</li>
+    </ul>
+    <p>Umpire's call means the technology cannot overrule the on-field decision: an "out" stays out and a "not out" stays not out, and the reviewing side keeps its review.</p>
+
+    <h3>5. Why umpire's call exists</h3>
+    <p>Tracking is not exact. The lab adds a set tracking error σ to the measured impact position, and an error in the measured direction of about √2·σ/<i>L</i>, where <i>L</i> is how far the ball travelled between pitching and impact. A yorker or a ball that hits the pad just after pitching gives a short <i>L</i>, so the direction is less certain and the cloud of possible paths at the stumps spreads out. Turn on <b>Error cloud</b> to see 240 such paths and how many of them hit. The error size is a slider here, not a published Hawk-Eye figure.</p>
+
+    <h3>Not modelled</h3>
+    <p>Wind, ball wear changing during flight, spin decay in the air, the batter's bat, no-balls, and the ball deforming at the bounce. The batter is a simple block: legs and pads up to 1.55 m. The Laws and playing conditions should be checked against the current ICC documents for anything official.</p>
+    <p class="small">Unit tests for the physics and the review rules are in <code>tests/</code> (run <code>node tests/run.js</code>).</p>
+  </article>
+</section>
+
+<footer class="foot">
+  <span>Hawk-Eye Lab by Balamurugan <b>Devadarshan</b></span>
+  <span>Also: <a href="https://github.com/devadd2105-max/Wobble-Cricket">Wobble Cricket</a> · <a href="https://github.com/devadd2105-max/Crease-Wise">CreaseWise</a></span>
+  <span class="small">Not affiliated with Hawk-Eye Innovations or the ICC.</span>
+</footer>
+
+<script src="js/physics.js"></script>
+<script src="js/drs.js"></script>
+<script src="js/render.js"></script>
+<script src="js/panels.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
