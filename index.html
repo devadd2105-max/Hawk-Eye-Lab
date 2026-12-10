@@ -15,7 +15,7 @@
   </div>
   <nav class="tabs" role="tablist" aria-label="Mode">
     <button role="tab" id="tab-lab" aria-selected="true" data-mode="lab">Lab</button>
-    <button role="tab" id="tab-challenge" aria-selected="false" data-mode="challenge">Third umpire</button>
+    <button role="tab" id="tab-challenge" aria-selected="false" data-mode="challenge">Make the call</button>
     <button role="tab" id="tab-how" aria-selected="false" data-mode="how">How it works</button>
   </nav>
 </header>
@@ -43,6 +43,10 @@
       <button data-view="side">Side on</button>
       <button data-view="top">Pitch map</button>
       <button data-view="batter">Batter's end</button>
+      <button data-view="ground">Whole ground</button>
+      <button data-view="umpire">Umpire</button>
+      <label class="sr" for="fielderView">Fielder's view</label>
+      <select id="fielderView" class="viewsel"><option value="">Fielder's view…</option></select>
     </div>
     <div class="canvaswrap">
       <canvas id="view3d" aria-label="3D view of the pitch and the ball's path" role="img"></canvas>
@@ -65,12 +69,24 @@
         <option value="0.25" selected>¼×</option>
         <option value="0.1">⅒×</option>
       </select>
-      <label class="chk"><input type="checkbox" id="showBatter" checked> Batter</label>
+      <label class="chk"><input type="checkbox" id="showPlayers" checked> Players</label>
+      <label class="chk"><input type="checkbox" id="audioOn" checked> Sound</label>
       <label class="chk"><input type="checkbox" id="showCloud" checked> Error cloud</label>
     </div>
 
-    <!-- challenge bar -->
+    <div class="soundcard" id="soundCard">
+      <canvas id="sound" role="img" aria-label="Sound detection trace"></canvas>
+    </div>
+
+    <!-- make the call -->
     <div class="challenge" id="challengeBar" hidden>
+      <div class="stages" role="group" aria-label="Where you watch from">
+        <button data-stage="umpire" class="on"><b>1</b> Umpire's eyes</button>
+        <button data-stage="fielder"><b>2</b> Keeper / fielder</button>
+        <button data-stage="drs"><b>3</b> DRS</button>
+        <label class="sr" for="fielderPick">Fielder</label>
+        <select id="fielderPick"></select>
+      </div>
       <div class="cinfo" id="cInfo"></div>
       <div class="cbtns" id="cBtns">
         <button data-call="out" class="call out">OUT</button>
@@ -86,6 +102,7 @@
   <aside class="panel side" aria-label="Review and physics readouts">
     <div class="drs" id="drs" aria-live="polite">
       <div class="drs-head"><span>DRS · LBW</span><span id="onfield" class="chip"></span></div>
+      <div class="drs-row" id="r-edge"><span>Ultra-edge</span><b>—</b></div>
       <div class="drs-row" id="r-pitch"><span>Pitching</span><b>—</b></div>
       <div class="drs-row" id="r-impact"><span>Impact</span><b>—</b></div>
       <div class="drs-row" id="r-wickets"><span>Wickets</span><b>—</b></div>
@@ -140,7 +157,13 @@
     </ul>
     <p>Umpire's call means the technology cannot overrule the on-field decision: an "out" stays out and a "not out" stays not out, and the reviewing side keeps its review.</p>
 
-    <h3>5. Why umpire's call exists</h3>
+    <h3>5. Sound: did it hit the bat first?</h3>
+    <p>An LBW needs the ball to reach the pad without touching the bat first. The sound trace shows the ball on the pad as a slower, low thud and the ball on the bat as a very short, sharp spike. If the spike comes a few milliseconds <em>before</em> the thud, it is an inside edge and not out, whatever the ball tracking says. A spike just after the thud (pad first, then bat) does not save the batter. The DRS panel checks this first, as the third umpire does.</p>
+
+    <h3>6. Making the call</h3>
+    <p>In <b>Make the call</b> you watch from one of three places. <b>Umpire's eyes</b> puts you behind the stumps at the bowler's end, with the sound trace. <b>Keeper / fielder</b> puts you where any fielder is standing. Your OUT or NOT OUT becomes the on-field decision, and DRS then reviews it: if DRS shows umpire's call, your decision stands. <b>DRS</b> gives you the on-field call and the ball tracking up to impact, and asks you to predict the review.</p>
+
+    <h3>7. Why umpire's call exists</h3>
     <p>Tracking is not exact. The lab adds a set tracking error σ to the measured impact position, and an error in the measured direction of about √2·σ/<i>L</i>, where <i>L</i> is how far the ball travelled between pitching and impact. A yorker or a ball that hits the pad just after pitching gives a short <i>L</i>, so the direction is less certain and the cloud of possible paths at the stumps spreads out. Turn on <b>Error cloud</b> to see 240 such paths and how many of them hit. The error size is a slider here, not a published Hawk-Eye figure.</p>
 
     <h3>Not modelled</h3>
@@ -157,6 +180,8 @@
 
 <script src="js/physics.js"></script>
 <script src="js/drs.js"></script>
+<script src="js/players.js"></script>
+<script src="js/sound.js"></script>
 <script src="js/render.js"></script>
 <script src="js/panels.js"></script>
 <script src="js/ui.js"></script>

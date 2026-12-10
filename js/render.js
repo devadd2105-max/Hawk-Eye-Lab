@@ -5,11 +5,12 @@
   const C = HE.C;
 
   const VIEWS = {
-    hawk:      { t: [0, 0.4, 13.2], yaw: 0.22, pitch: 0.30, dist: 16.5 },
-    broadcast: { t: [0, 0.5, 16],   yaw: 0.0,  pitch: 0.12, dist: 22 },
-    side:      { t: [0, 0.7, 11],   yaw: Math.PI / 2, pitch: 0.06, dist: 16 },
-    top:       { t: [0, 0, 10.6],   yaw: 0.0,  pitch: 1.50, dist: 25 },
-    batter:    { t: [0, 0.5, 15.5], yaw: Math.PI, pitch: 0.07, dist: 9.5 }
+    hawk:      { t: [0, 0.4, 13.2], yaw: 0.22, pitch: 0.30, dist: 16.5, fov: 0.8 },
+    broadcast: { t: [0, 0.5, 16],   yaw: 0.0,  pitch: 0.12, dist: 22, fov: 0.8 },
+    side:      { t: [0, 0.7, 11],   yaw: Math.PI / 2, pitch: 0.06, dist: 16, fov: 0.8 },
+    top:       { t: [0, 0, 10.6],   yaw: 0.0,  pitch: 1.50, dist: 25, fov: 0.8 },
+    batter:    { t: [0, 0.5, 15.5], yaw: Math.PI, pitch: 0.07, dist: 9.5, fov: 0.8 },
+    ground:    { t: [0, 0, 12],     yaw: 0.5,  pitch: 0.62, dist: 95, fov: 0.8 }
   };
   HE.VIEWS = VIEWS;
 
@@ -18,11 +19,13 @@
     this.ctx = canvas.getContext('2d');
     this.cam = JSON.parse(JSON.stringify(VIEWS.hawk));
     this.goal = null;
-    this.fov = 0.80;
     this.D = null;
+    this.people = 'full';     // 'full', 'ghost' (batter only, see-through) or 'none'
+    this.hideId = null;       // the person whose eyes the camera is using
+    this.showTrack = true;    // draw the tracked path
+    this.umpOut = false;      // the umpire's finger goes up
     this.time = Infinity;     // seconds of ball flight shown
     this.showPred = true;     // draw the predicted path (after impact)
-    this.showBatter = true;
     this.showCloud = true;
     this.cloudOn = false;     // the review has finished, so show the error cloud
     this.dirty = true;
@@ -34,10 +37,22 @@
     const v = VIEWS[name];
     if (!v) return;
     const g = JSON.parse(JSON.stringify(v));
+    if (g.fov == null) g.fov = 0.8;
     // pick the shorter way round for yaw
     while (g.yaw - this.cam.yaw > Math.PI) g.yaw -= 2 * Math.PI;
     while (this.cam.yaw - g.yaw > Math.PI) g.yaw += 2 * Math.PI;
     this.goal = g;
+    this.dirty = true;
+  };
+
+  /** Camera at a person's eyes: convert eye + target into the orbit parameters. */
+  View3D.prototype.setEye = function (e, instant) {
+    const d = [e.eye[0] - e.target[0], e.eye[1] - e.target[1], e.eye[2] - e.target[2]];
+    const dist = Math.hypot(d[0], d[1], d[2]);
+    const g = { t: e.target.slice(), dist, pitch: Math.asin(d[1] / dist), yaw: Math.atan2(d[0], -d[2]), fov: e.fov || 0.6 };
+    while (g.yaw - this.cam.yaw > Math.PI) g.yaw -= 2 * Math.PI;
+    while (this.cam.yaw - g.yaw > Math.PI) g.yaw += 2 * Math.PI;
+    if (instant) { this.cam = g; this.goal = null; } else this.goal = g;
     this.dirty = true;
   };
 
@@ -46,7 +61,7 @@
     const k = 1 - Math.pow(0.0008, dt);
     const c = this.cam, g = this.goal;
     let done = true;
-    for (const key of ['yaw', 'pitch', 'dist']) {
+    for (const key of ['yaw', 'pitch', 'dist', 'fov']) {
       c[key] += (g[key] - c[key]) * k;
       if (Math.abs(g[key] - c[key]) > 1e-3) done = false;
     }
@@ -84,7 +99,7 @@
       if (!drag) return;
       const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
       this.cam.yaw -= dx * 0.008;
-      this.cam.pitch = Math.max(0.02, Math.min(1.52, this.cam.pitch + dy * 0.006));
+      this.cam.pitch = Math.max(-0.4, Math.min(1.52, this.cam.pitch + dy * 0.006));
       this.dirty = true;
       if (this.onUserMove) this.onUserMove();
     });
@@ -116,7 +131,7 @@
     const rl = Math.hypot(r[0], r[2]) || 1; r = r.map(x => x / rl);
     const u = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]];
     this.eye = eye; this.f = f; this.r = r; this.u = u;
-    this.F = (this.H / 2) / Math.tan(this.fov / 2);
+    this.F = (this.H / 2) / Math.tan((c.fov || 0.8) / 2);
   };
   View3D.prototype.toCam = function (p) {
     const d = [p[0] - this.eye[0], p[1] - this.eye[1], p[2] - this.eye[2]];
@@ -210,11 +225,24 @@
     sky.addColorStop(0, '#0c1d33'); sky.addColorStop(1, '#0a2418');
     g.fillStyle = sky; g.fillRect(0, 0, W, H);
 
-    // outfield with mowing stripes
-    for (let k = -14; k < 22; k++) {
-      const z0 = k * 3, z1 = z0 + 3;
-      this.fillPoly([[-45, 0, z0], [45, 0, z0], [45, 0, z1], [-45, 0, z1]], k % 2 ? '#1f6b34' : '#237a3b');
+    // stands and sight screens beyond the boundary
+    this.drawStadium();
+    // outfield with mowing stripes, inside an oval boundary
+    const RX = 68, RZ = 74, ZC = C.zBat / 2;
+    const ovalX = z => { const u = (z - ZC) / RZ; return u * u >= 1 ? 0 : RX * Math.sqrt(1 - u * u); };
+    this.fillPoly(this.ovalPts(RX + 16, RZ + 16, ZC, 0), '#1a5a2c');
+    for (let k = 0; k < 37; k++) {
+      const z0 = ZC - RZ + k * 4, z1 = z0 + 4;
+      const xa = ovalX(z0), xb = ovalX(z1);
+      if (xa === 0 && xb === 0) continue;
+      this.fillPoly([[-xa, 0, z0], [xa, 0, z0], [xb, 0, z1], [-xb, 0, z1]], k % 2 ? '#1f6b34' : '#237a3b');
     }
+    // boundary rope
+    const rope = this.ovalPts(RX, RZ, ZC, 0.02);
+    for (let i = 0; i < rope.length; i++) this.line(rope[i], rope[(i + 1) % rope.length], 'rgba(255,255,255,.75)', 2);
+    // 30-yard circle, dotted
+    const ring = this.ovalPts(27.4, 27.4 + C.zBat / 2, ZC, 0.003);
+    for (let i = 0; i < ring.length; i += 2) this.line(ring[i], ring[(i + 1) % ring.length], 'rgba(255,255,255,.35)', 1.5);
     // pitch
     const pw = C.pitchHalfW;
     this.fillPoly([[-pw, 0, -1.8], [pw, 0, -1.8], [pw, 0, C.zBat + 1.8], [-pw, 0, C.zBat + 1.8]], '#c8b07a');
@@ -249,16 +277,16 @@
       const tImp = D.struck ? D.impact.t : Infinity;
       // bounce marks
       for (const b of D.bouncesAll) {
-        if (b.t > t || b.t > tImp) continue;
+        if (b.t > t || b.t > tImp || !this.showTrack) continue;
         this.groundMark(b.p, '#ffffff', 0.09);
       }
       // the tracked path
       const actual = D.actual.filter(q => !q.after && q.t <= t);
       const curReal = at(D.actual.filter(q => !q.after), Math.min(t, tImp));
       if (curReal && actual.length) actual.push({ t: Math.min(t, tImp), p: curReal });
-      this.pushPath(items, actual, 'rgba(255,90,74,0.95)', 1);
+      if (this.showTrack) this.pushPath(items, actual, 'rgba(255,90,74,0.95)', 1);
       // shadow under the ball path
-      for (let i = 1; i < actual.length; i += 2) {
+      for (let i = 1; this.showTrack && i < actual.length; i += 2) {
         const a = actual[i - 1].p, b = actual[i].p;
         this.line([a[0], 0.003, a[2]], [b[0], 0.003, b[2]], 'rgba(0,0,0,.18)', 2);
       }
@@ -273,19 +301,18 @@
         const ip = D.impact.p;
         items.push({ z: this.toCam(ip)[2] - 0.01, draw: () => self.ring(ip, '#ffd84a') });
       }
-      // batter
-      if (this.showBatter) {
-        const c = this.toCam([D.padX, 0.8, D.zPad + 0.15]);
-        items.push({ z: c[2], draw: () => self.drawBatter(D) });
-      }
-      // ball
+      // players
+      this.pushPeople(items);
+      // ball: in the bowler's hand before release
       let ballP = null;
-      if (t <= tImp) ballP = at(D.actual.filter(q => !q.after), t);
+      if (t < 0 && HE.bowlerHand) ballP = HE.bowlerHand(D, t);
+      else if (t <= tImp) ballP = at(D.actual.filter(q => !q.after), t);
       else ballP = at(D.actual, t);
       if (ballP) {
         const pos = ballP;
-        this.groundMark([pos[0], 0, pos[2]], 'rgba(0,0,0,.35)', C.r * 1.2, true);
-        items.push({ z: this.toCam(pos)[2], draw: () => self.drawBall(pos, t > tImp ? 'rgba(220,60,50,.55)' : '#d8352a', false) });
+        if (t >= 0) this.groundMark([pos[0], 0, pos[2]], 'rgba(0,0,0,.35)', C.r * 1.2, true);
+        const faded = t > tImp && this.showPred;
+        items.push({ z: this.toCam(pos)[2] - 0.02, draw: () => self.drawBall(pos, faded ? 'rgba(220,60,50,.55)' : '#d8352a', false) });
       }
       // error cloud at the stump plane
       if (D.struck && D.mc && this.showCloud && this.cloudOn) {
@@ -298,8 +325,71 @@
     for (const it of items) it.draw();
 
     // labels
-    if (D) this.labels(D);
+    if (D && this.showTrack) this.labels(D);
     this.dirty = false;
+  };
+
+  View3D.prototype.ovalPts = function (rx, rz, zc, y) {
+    const P = [];
+    for (let i = 0; i < 64; i++) { const a = i / 64 * Math.PI * 2; P.push([Math.cos(a) * rx, y, zc + Math.sin(a) * rz]); }
+    return P;
+  };
+
+  View3D.prototype.drawStadium = function () {
+    const ZC = C.zBat / 2, N = 40;
+    const faces = [];
+    for (let i = 0; i < N; i++) {
+      const a0 = i / N * Math.PI * 2, a1 = (i + 1) / N * Math.PI * 2;
+      const p = (a, R, y) => [Math.cos(a) * R * 1.0, y, ZC + Math.sin(a) * R * 1.08];
+      const quad = [p(a0, 80, 0), p(a1, 80, 0), p(a1, 96, 16), p(a0, 96, 16)];
+      const c = this.toCam(p((a0 + a1) / 2, 88, 6));
+      faces.push({ z: c[2], quad, shade: i % 2 });
+    }
+    faces.sort((a, b) => b.z - a.z);
+    for (const f of faces) this.fillPoly(f.quad, f.shade ? '#25324a' : '#2b3954', 'rgba(10,16,28,.6)');
+    // crowd speckle bands
+    for (const f of faces) {
+      const q = f.quad;
+      const mid0 = [(q[0][0] + q[3][0]) / 2, 8, (q[0][2] + q[3][2]) / 2], mid1 = [(q[1][0] + q[2][0]) / 2, 8, (q[1][2] + q[2][2]) / 2];
+      this.line(mid0, mid1, 'rgba(180,190,215,.18)', 3);
+    }
+    // sight screens behind each end
+    for (const z of [-60, C.zBat + 60]) this.fillPoly([[-9, 0, z], [9, 0, z], [9, 9, z], [-9, 9, z]], '#e9ece8', 'rgba(0,0,0,.2)');
+  };
+
+  /** People: one depth-sorted item each, capsules sorted inside. */
+  View3D.prototype.pushPeople = function (items) {
+    const D = this.D;
+    if (!D || this.people === 'none' || !HE.people) return;
+    const list = HE.people(D, Math.min(this.time, 3), { out: this.umpOut });
+    for (const pp of list) {
+      if (pp.id === this.hideId) continue;
+      if (this.people === 'ghost' && pp.id !== 'batter') continue;
+      const c = this.toCam(pp.pos);
+      if (c[2] < -2) continue;
+      const self = this;
+      const alpha = this.people === 'ghost' ? 0.4 : 1;
+      items.push({ z: c[2], draw: () => self.drawPerson(pp, alpha) });
+    }
+  };
+  View3D.prototype.drawPerson = function (pp, alpha) {
+    const g = this.ctx;
+    const segs = [];
+    for (const cp of pp.caps) {
+      const s = this.seg(cp[0], cp[1]);
+      if (!s) continue;
+      const zm = (s.za + s.zb) / 2;
+      segs.push({ s, zm, w: Math.max(1, 2 * cp[2] * this.F / zm), col: cp[3] });
+    }
+    segs.sort((a, b) => b.zm - a.zm);
+    g.globalAlpha = alpha; g.lineCap = 'round';
+    for (const q of segs) {
+      g.strokeStyle = 'rgba(20,24,32,.55)'; g.lineWidth = q.w + 1.6;
+      g.beginPath(); g.moveTo(q.s.a[0], q.s.a[1]); g.lineTo(q.s.b[0] + 0.01, q.s.b[1]); g.stroke();
+      g.strokeStyle = q.col; g.lineWidth = q.w;
+      g.beginPath(); g.moveTo(q.s.a[0], q.s.a[1]); g.lineTo(q.s.b[0] + 0.01, q.s.b[1]); g.stroke();
+    }
+    g.globalAlpha = 1; g.lineCap = 'butt';
   };
 
   View3D.prototype.pushPath = function (items, pts, color, alpha) {
@@ -367,29 +457,6 @@
       g.strokeStyle = '#e8c766'; g.lineWidth = Math.max(1, 0.012 * this.F / s.za);
       g.beginPath(); g.moveTo(s.a[0], s.a[1]); g.lineTo(s.b[0], s.b[1]); g.stroke();
     }
-  };
-
-  View3D.prototype.drawBatter = function (D) {
-    const g = this.ctx;
-    const x = D.padX, z = D.zPad;
-    const leg = HE.offSign(D.P.handed) * -1; // +x towards leg for the batter's back leg
-    const parts = [
-      // [from, to, radius, colour]
-      [[x - 0.07, 0.04, z], [x - 0.07, 0.55, z], 0.07, 'rgba(245,245,245,.55)'],
-      [[x + 0.07, 0.04, z + 0.05], [x + 0.07, 0.55, z + 0.05], 0.07, 'rgba(245,245,245,.55)'],
-      [[x - 0.06, 0.55, z], [x + 0.02 * leg, 0.95, z + 0.1], 0.08, 'rgba(200,215,240,.45)'],
-      [[x + 0.07, 0.55, z + 0.05], [x + 0.02 * leg, 0.95, z + 0.12], 0.08, 'rgba(200,215,240,.45)'],
-      [[x + 0.02 * leg, 0.95, z + 0.12], [x + 0.04 * leg, 1.45, z + 0.2], 0.15, 'rgba(200,215,240,.40)'],
-      [[x + 0.04 * leg, 1.55, z + 0.2], [x + 0.04 * leg, 1.70, z + 0.2], 0.11, 'rgba(60,90,160,.55)']
-    ];
-    for (const [a, b, rad, col] of parts) {
-      const s = this.seg(a, b);
-      if (!s) continue;
-      const w = Math.max(2, 2 * rad * this.F / ((s.za + s.zb) / 2));
-      g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round';
-      g.beginPath(); g.moveTo(s.a[0], s.a[1]); g.lineTo(s.b[0], s.b[1]); g.stroke();
-    }
-    g.lineCap = 'butt';
   };
 
   View3D.prototype.drawCloud = function (D) {

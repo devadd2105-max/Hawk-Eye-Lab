@@ -17,7 +17,7 @@
     swingCs: 0.10, swingDir: -1, ballOld: false,
     spinType: 'none', spinRpm: 0,
     seamDeg: 0, bounceE: 0.50, friction: 0.30,
-    handed: 'R', impactDist: 2.0, padLine: 0.05, shot: false,
+    handed: 'R', impactDist: 2.0, padLine: 0.05, shot: false, edge: 'none',
     onField: 'notout', trackErrMm: 3
   };
 
@@ -93,6 +93,7 @@
   function decide(pit, imp, wk, P) {
     const steps = [];
     const onFieldOut = P.onField === 'out';
+    if (P.shot && P.edge === 'bat-first') return { out: false, uc: false, why: 'Sound and tracking show an inside edge: the ball hit the bat before the pad.' };
     if (pit.code === 'leg') return { out: false, uc: false, why: 'Pitched outside leg stump.' };
     if (imp.code === 'leg') return { out: false, uc: false, why: 'Struck outside the line of leg stump.' };
     if (imp.code === 'off' && P.shot) return { out: false, uc: false, why: 'Struck outside off while playing a shot.' };
@@ -206,6 +207,8 @@
       out.pitching = evalPitching(out.bounce, off);
       out.impactEval = evalImpact(pl.p, off);
       out.wickets = pr.at ? evalWickets(pr.at.p[0], pr.at.p[1]) : { code: 'missing', label: 'Missing', frac: 0 };
+      out.edgeEval = !P.shot || P.edge === 'none' ? { code: 'none', label: 'No bat' }
+        : P.edge === 'bat-first' ? { code: 'bat', label: 'Bat first' } : { code: 'padfirst', label: 'Pad first' };
       out.verdict = decide(out.pitching, out.impactEval, out.wickets, P);
       out.mc = uncertainty(out.impact, env, (P.trackErrMm || 0) / 1000, out.trackLen, 240, 777);
     } else {
@@ -277,6 +280,7 @@
     { name: 'Top-spinner skidding on', p: { speedKmh: 90, releaseX: -0.35, releaseHeight: 2.05, length: 3.0, line: 0.02, swingCs: 0, spinType: 'top', spinRpm: 1800, impactDist: 1.2, padLine: 0.05, friction: 0.35 } },
     { name: 'Reverse swing, old ball', p: { speedKmh: 146, releaseX: -0.50, length: 2.2, line: 0.12, swingCs: 0.15, swingDir: 1, ballOld: true, impactDist: 1.2, padLine: 0.05 } },
     { name: 'Short ball, over the top', p: { speedKmh: 140, releaseX: -0.20, length: 8.0, line: 0.12, swingCs: 0.03, impactDist: 0.9, padLine: 0.08, bounceE: 0.56 } },
+    { name: 'Inside edge onto the pad', p: { speedKmh: 134, releaseX: -0.35, length: 4.0, line: 0.02, swingCs: 0.08, swingDir: -1, impactDist: 1.8, padLine: 0.05, shot: true, edge: 'bat-first', onField: 'out' } },
     { name: 'Angled in from wide of the crease', p: { speedKmh: 138, releaseX: -0.95, length: 5.0, line: 0.10, swingCs: 0.06, swingDir: -1, impactDist: 2.4, padLine: 0.10 } }
   ];
 
@@ -310,6 +314,8 @@
         });
       }
       P.padLine = -0.05 + r() * 0.2;
+      const er = r();
+      P.edge = P.shot ? (er < 0.25 ? 'bat-first' : er < 0.42 ? 'pad-first' : 'none') : 'none';
       const D = HE.deliver(P);
       if (D.struck) return D;
     }

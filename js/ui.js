@@ -38,6 +38,7 @@
     { k: 'impactDist', l: 'Impact distance from stumps', min: 0.2, max: 4, step: 0.05, f: v => v.toFixed(2) + ' m', note: v => v < 1.0 ? 'deep in the crease' : v < 2.2 ? 'on the front foot' : 'well down the pitch' },
     { k: 'padLine', l: "Batter's leg line", min: -0.4, max: 0.4, step: 0.01, f: v => cm(v, 'to leg', 'to off'), note: () => 'front pad, from middle stump' },
     { k: 'shot', type: 'seg', l: 'Shot offered', opts: [[true, 'Yes'], [false, 'No']] },
+    { k: 'edge', type: 'seg', l: 'Bat contact', opts: [['none', 'None'], ['bat-first', 'Bat first'], ['pad-first', 'Pad first']], note: v => v === 'bat-first' ? 'inside edge onto the pad: not out' : v === 'pad-first' ? 'pad, then bat: still LBW' : 'ball passes the bat' },
     { h: 'Review' },
     { k: 'onField', type: 'seg', l: 'On-field call', opts: [['out', 'Out'], ['notout', 'Not out']] },
     { k: 'trackErrMm', l: 'Tracking error σ', min: 0, max: 10, step: 0.5, f: v => v + ' mm', note: () => 'for the error cloud only' }
@@ -46,12 +47,16 @@
   let P = Object.assign({}, HE.DEFAULTS);
   let D = null;
   const view = new HE.View3D($('view3d'));
-  const anim = { playing: false, t: Infinity, T: 0, speed: 0.25, hold: 0, steps: 4, stepTimer: 0, stopAtImpact: false };
+  const STEPS = 5;
+  const anim = { playing: false, t: Infinity, T: 0, T0: -1, speed: 0.25, hold: 0, steps: STEPS, stepTimer: 0, stopAt: null, played: new Set() };
   let chartKind = 'h';
   let mode = 'lab';
+  let labView = 'hawk';
+  let stage = 'umpire';
+  let fielderId = 'keeper';
   const ctl = {};
 
-  // ---------- build the controls ----------
+  // ---------- controls ----------
   function buildControls() {
     const host = $('sliders');
     host.innerHTML = '';
@@ -59,29 +64,23 @@
       if (s.h) { const h = document.createElement('h3'); h.textContent = s.h; host.appendChild(h); continue; }
       const id = 'c_' + s.k;
       const wrap = document.createElement('div');
+      wrap.className = 'ctl';
       if (s.type === 'seg') {
-        wrap.className = 'ctl';
         wrap.innerHTML = '<div class="ctl inline" style="margin:0"><span id="' + id + '_l">' + s.l + '</span><div class="seg" role="group" aria-labelledby="' + id + '_l"></div></div><div class="note"></div>';
         const seg = wrap.querySelector('.seg');
         for (const [val, txt] of s.opts) {
           const b = document.createElement('button');
           b.type = 'button'; b.textContent = txt; b.dataset.val = JSON.stringify(val);
           b.setAttribute('aria-pressed', 'false');
-          b.addEventListener('click', () => { P[s.k] = val; syncControls(); recompute(); });
+          b.addEventListener('click', () => { P[s.k] = val; if (s.k === 'edge' && val !== 'none') P.shot = true; if (s.k === 'shot' && !val) P.edge = 'none'; syncControls(); recompute(); });
           seg.appendChild(b);
         }
       } else if (s.type === 'select') {
-        wrap.className = 'ctl';
         wrap.innerHTML = '<div class="ctl inline" style="margin:0"><label for="' + id + '">' + s.l + '</label><select id="' + id + '"></select></div><div class="note"></div>';
         const sel = wrap.querySelector('select');
         for (const [val, txt] of s.opts) { const o = document.createElement('option'); o.value = val; o.textContent = txt; sel.appendChild(o); }
-        sel.addEventListener('change', () => {
-          P[s.k] = sel.value;
-          if (sel.value !== 'none' && !P.spinRpm) P.spinRpm = 1800;
-          syncControls(); recompute();
-        });
+        sel.addEventListener('change', () => { P[s.k] = sel.value; if (sel.value !== 'none' && !P.spinRpm) P.spinRpm = 1800; syncControls(); recompute(); });
       } else {
-        wrap.className = 'ctl';
         wrap.innerHTML = '<div class="lab"><label for="' + id + '">' + s.l + '</label><output for="' + id + '"></output></div>' +
           '<input type="range" id="' + id + '" min="' + s.min + '" max="' + s.max + '" step="' + s.step + '"><div class="note"></div>';
         const inp = wrap.querySelector('input');
@@ -96,10 +95,7 @@
       const { s, wrap } = ctl[k];
       const v = P[k];
       if (s.type === 'seg') {
-        wrap.querySelectorAll('button').forEach(b => {
-          const on = JSON.stringify(v) === b.dataset.val;
-          b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
+        wrap.querySelectorAll('button').forEach(b => { const on = JSON.stringify(v) === b.dataset.val; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
       } else if (s.type === 'select') {
         wrap.querySelector('select').value = v;
       } else {
@@ -111,61 +107,132 @@
       const note = wrap.querySelector('.note');
       if (note) note.textContent = s.note ? s.note(v) : '';
     }
-    // spin rate is irrelevant without a spin type
     if (ctl.spinRpm) ctl.spinRpm.wrap.style.opacity = P.spinType === 'none' ? 0.45 : 1;
     if (ctl.swingDir) ctl.swingDir.wrap.style.opacity = P.swingCs === 0 ? 0.45 : 1;
+    if (ctl.edge) ctl.edge.wrap.style.opacity = P.shot ? 1 : 0.45;
   }
-
   function buildPresets() {
     const sel = $('preset');
     sel.innerHTML = '<option value="">Custom</option>' + HE.PRESETS.map((p, i) => '<option value="' + i + '">' + p.name + '</option>').join('');
     sel.addEventListener('change', () => {
       if (sel.value === '') return;
       P = Object.assign({}, HE.DEFAULTS, HE.PRESETS[+sel.value].p);
-      syncControls(); recompute(true); play();
+      syncControls(); recompute(true, true);
     });
   }
 
-  // ---------- compute and draw ----------
-  let pending = false, pendingKeep = false;
-  function recompute(keepPreset) {
+  // ---------- compute ----------
+  let pending = false, pendingPlay = false;
+  function recompute(keepPreset, thenPlay) {
     if (!keepPreset) $('preset').value = '';
-    pendingKeep = pendingKeep || !!keepPreset;
+    pendingPlay = pendingPlay || !!thenPlay;
     if (pending) return;
     pending = true;
     requestAnimationFrame(() => {
       pending = false;
-      D = HE.deliver(P);
-      setDelivery(D, false);
+      setDelivery(HE.deliver(P));
       writeHash();
+      if (pendingPlay) { pendingPlay = false; play(); }
     });
   }
-  function setDelivery(d, playIt) {
+  function endTime(d) {
+    return d.struck ? Math.max(d.predicted[d.predicted.length - 1].t, d.actual[d.actual.length - 1].t) : d.actual[d.actual.length - 1].t;
+  }
+  function setDelivery(d) {
     D = d;
     view.setDelivery(D);
-    anim.T = D.struck ? D.predicted[D.predicted.length - 1].t : D.actual[D.actual.length - 1].t;
-    if (!playIt) { anim.playing = false; anim.t = anim.T; anim.steps = 4; view.cloudOn = true; }
+    anim.T = endTime(D);
+    anim.T0 = -HE.preRoll(D);
+    anim.playing = false; anim.t = anim.T; anim.steps = STEPS; anim.stopAt = null;
+    view.cloudOn = true;
+    view.umpOut = !!(D.verdict && D.verdict.out && mode === 'lab');
     HE.showStats(D);
-    HE.drawChart(D, chartKind);
+    buildFielderLists();
+    applyCamera(true);
     refreshPanels();
     $('banner').hidden = true;
     view.dirty = true;
   }
+
+  // ---------- cameras ----------
+  function inBlindStage() { return mode === 'challenge' && !challenge.answered && stage !== 'drs'; }
+  function applyCamera(instant) {
+    let name = labView;
+    if (mode === 'challenge') {
+      if (challenge.answered || stage === 'drs') name = 'hawk';
+      else name = stage === 'umpire' ? 'umpire' : 'f:' + fielderId;
+    }
+    view.hideId = null;
+    if (name === 'umpire') { view.setEye(HE.eyeFor(D, 'umpire'), instant); view.hideId = 'umpire'; }
+    else if (name.startsWith('f:')) {
+      const id = name.slice(2);
+      const e = HE.eyeFor(D, id) || HE.eyeFor(D, 'keeper');
+      view.setEye(e, instant); view.hideId = HE.eyeFor(D, id) ? id : 'keeper';
+    } else view.setView(name);
+    const players = $('showPlayers').checked;
+    view.people = !players ? 'none' : name === 'hawk' ? 'ghost' : 'full';
+    const blind = inBlindStage();
+    view.showTrack = !blind;
+    view.showPred = !(mode === 'challenge' && !challenge.answered);
+    document.querySelectorAll('.viewbar button').forEach(b => b.classList.toggle('on', mode === 'lab' && b.dataset.view === name));
+    $('fielderView').classList.toggle('on', mode === 'lab' && name.startsWith('f:'));
+    if (!(mode === 'lab' && name.startsWith('f:'))) $('fielderView').value = '';
+    $('soundCard').hidden = mode === 'challenge' && !challenge.answered && stage === 'fielder';
+  }
+  function buildFielderLists() {
+    const field = HE.fieldFor(D);
+    const fill = (sel, first) => {
+      const keep = sel.value;
+      sel.innerHTML = (first ? '<option value="">' + first + '</option>' : '') + field.map(f => '<option value="' + f.id + '">' + f.name + '</option>').join('') +
+        '<option value="sqlegUmp">Square-leg umpire</option>';
+      if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+    };
+    fill($('fielderView'), "Fielder's view…");
+    fill($('fielderPick'));
+    if (![...$('fielderPick').options].some(o => o.value === fielderId)) fielderId = 'keeper';
+    $('fielderPick').value = fielderId;
+  }
+
+  // ---------- panels ----------
   function refreshPanels() {
     if (!D) return;
     const hidden = mode === 'challenge' && !challenge.answered;
     HE.showDRS(D, hidden ? 0 : anim.steps);
-    HE.drawZones(hidden ? Object.assign({}, D, { struck: D.struck, mc: null, atStumps: null, _hide: true }) : D, $('showCloud').checked && anim.steps >= 4);
-    if (hidden) $('mcText').textContent = 'Hidden until you make your call.';
-    $('scrub').value = anim.T ? Math.round(1000 * Math.min(1, anim.t / anim.T)) : 1000;
+    const blind = hidden && stage !== 'drs';
+    const hideD = Object.assign({}, D, { mc: null, atStumps: null, _hide: true });
+    if (blind) hideD.impactEval = { code: 'uc', frac: 0 };
+    HE.drawZones(hidden ? hideD : D, $('showCloud').checked && anim.steps >= STEPS);
+    if (blind) {
+      $('zones').getContext('2d').clearRect(0, 0, 9999, 9999);
+      $('mcText').textContent = 'Hidden until you make your call.';
+    } else if (hidden) $('mcText').textContent = 'Wickets hidden until you make your call.';
+    HE.drawChart(hidden ? Object.assign({}, D, { struck: false, actual: blind ? [] : D.actual.filter(q => !q.after && (!D.struck || q.t <= D.impact.t)) }) : D, chartKind);
+    if (blind) $('stats').innerHTML = '<dd style="grid-column:1/-1;text-align:left;color:var(--muted)">Readouts appear after your call.</dd>';
+    else HE.showStats(D);
+    const span = anim.T - anim.T0;
+    $('scrub').value = span ? Math.round(1000 * Math.min(1, (Math.min(anim.t, anim.T) - anim.T0) / span)) : 1000;
+    drawSoundPanel();
+  }
+  function drawSoundPanel() {
+    if (!D || $('soundCard').hidden) return;
+    const ti = D.struck ? D.impact.t : (D.atStumps ? D.atStumps.t : 0.5);
+    const zoom = !anim.playing && anim.t >= anim.T && !(mode === 'challenge' && !challenge.answered);
+    if (zoom) HE.drawSound($('sound'), D, ti - 0.025, ti + 0.025, Infinity, { markImpact: true, label: 'Ultra-edge, zoomed: 50 ms around the ball reaching the batter' });
+    else HE.drawSound($('sound'), D, ti - 0.45, ti + 0.2, anim.t, { label: 'Sound (stump microphone)' });
   }
 
+  // ---------- playback ----------
   function play() {
     if (!D) return;
-    anim.playing = true; anim.t = 0; anim.hold = 0; anim.steps = 0; anim.stepTimer = 0;
-    view.cloudOn = false;
-    view.showPred = !(mode === 'challenge' && !challenge.answered);
-    anim.stopAtImpact = mode === 'challenge' && !challenge.answered;
+    HE.unlockAudio();
+    anim.playing = true; anim.t = anim.T0; anim.hold = 0; anim.steps = 0; anim.stepTimer = 0; anim.played = new Set();
+    view.cloudOn = false; view.umpOut = false;
+    anim.stopAt = null;
+    if (mode === 'challenge' && !challenge.answered) {
+      anim.stopAt = stage === 'drs' && D.struck ? D.impact.t + 1e-6 : D.actual[D.actual.length - 1].t;
+      setCallButtons(false);
+    }
+    applyCamera(false);
     $('banner').hidden = true;
     refreshPanels();
   }
@@ -177,38 +244,47 @@
     if (view.step(dt)) view.dirty = true;
     if (anim.playing && D) {
       const tImp = D.struck ? D.impact.t : Infinity;
-      if (anim.hold > 0) {
-        anim.hold -= dt;
+      const blind = inBlindStage();
+      if (anim.hold > 0) anim.hold -= dt;
+      else if (anim.stopAt != null && anim.t >= anim.stopAt) {
+        anim.playing = false;
+        showBanner('YOUR CALL?');
+        setCallButtons(true);
       } else if (anim.t < anim.T) {
         const before = anim.t;
-        anim.t = Math.min(anim.T, anim.t + dt * anim.speed);
-        if (before < tImp && anim.t >= tImp) {
-          anim.t = tImp + 1e-6;
-          if (anim.stopAtImpact) { anim.playing = false; showBanner('YOUR CALL?', ''); }
-          else anim.hold = 0.6;
+        const rate = anim.t < 0 ? Math.max(anim.speed, 0.8) : anim.speed;
+        anim.t = Math.min(anim.T, anim.t + dt * rate);
+        if (anim.stopAt != null) anim.t = Math.min(anim.t, anim.stopAt);
+        for (const e of (D._sound || (D._sound = HE.soundEvents(D)))) {
+          if (before < e.t && anim.t >= e.t && !anim.played.has(e)) { anim.played.add(e); if ($('audioOn').checked) HE.playSound(e.kind); }
         }
+        if (!blind && anim.stopAt == null && before < tImp && anim.t >= tImp) { anim.t = tImp + 1e-6; anim.hold = 0.6; }
+        if (blind && before < tImp && anim.t >= tImp) setCallButtons(true);
       } else {
         anim.stepTimer -= dt;
         if (anim.stepTimer <= 0) {
           anim.steps++;
           anim.stepTimer = 0.55;
-          if (!D.struck) anim.steps = 4;
-          if (anim.steps >= 4) {
-            anim.playing = false;
-            view.cloudOn = true;
-            if (D.struck) showBanner(D.verdict.out ? 'OUT' : 'NOT OUT', D.verdict.uc ? "UMPIRE'S CALL" : '');
-            else showBanner(D.verdict.bowled ? 'BOWLED' : 'MISSED', '');
-          }
+          if (!D.struck) anim.steps = STEPS;
+          if (D.edgeEval && D.edgeEval.code === 'bat' && anim.steps >= 2) anim.steps = STEPS;
+          if (anim.steps >= STEPS) finishReview();
         }
       }
       view.time = anim.t;
       refreshPanels();
       view.dirty = true;
-    } else {
-      view.time = anim.t;
-    }
+    } else view.time = anim.t;
     if (view.dirty) view.render();
     requestAnimationFrame(frame);
+  }
+  function finishReview() {
+    anim.playing = false;
+    view.cloudOn = true;
+    view.umpOut = !!D.verdict.out;
+    if (D.struck) showBanner(D.verdict.out ? 'OUT' : 'NOT OUT', D.verdict.uc ? "UMPIRE'S CALL" : '');
+    else showBanner(D.verdict.bowled ? 'BOWLED' : 'MISSED');
+    if (mode === 'challenge' && challenge.answered && !challenge.scored) scoreAnswer();
+    refreshPanels();
   }
   function showBanner(main, sub) {
     const b = $('banner');
@@ -223,64 +299,109 @@
     const q = new URLSearchParams();
     for (const k in HE.DEFAULTS) if (P[k] !== HE.DEFAULTS[k]) q.set(k, String(P[k]));
     const h = q.toString();
-    try { history.replaceState(null, '', h ? '#' + h : location.pathname + location.search); } catch (e) { /* file:// in some browsers */ }
+    try { history.replaceState(null, '', h ? '#' + h : location.pathname + location.search); } catch (e) { /* file:// */ }
   }
   function readHash() {
     const h = location.hash.slice(1);
     if (!h) return;
-    const q = new URLSearchParams(h);
-    for (const [k, v] of q) {
+    for (const [k, v] of new URLSearchParams(h)) {
       if (!(k in HE.DEFAULTS)) continue;
       const d = HE.DEFAULTS[k];
       if (typeof d === 'number') { const n = parseFloat(v); if (isFinite(n)) P[k] = n; }
       else if (typeof d === 'boolean') P[k] = v === 'true';
       else P[k] = v;
     }
-    // keep values inside the slider ranges
     for (const s of SPEC) if (s.min != null && typeof P[s.k] === 'number') P[s.k] = Math.max(s.min, Math.min(s.max, P[s.k]));
   }
 
-  // ---------- third-umpire challenge ----------
-  const challenge = { answered: false, n: 0, right: 0, streak: 0, best: 0 };
-  try { Object.assign(challenge, JSON.parse(localStorage.getItem('hel-challenge') || '{}'), { answered: false }); } catch (e) { /* storage unavailable */ }
-  function saveScore() { try { localStorage.setItem('hel-challenge', JSON.stringify({ n: challenge.n, right: challenge.right, streak: challenge.streak, best: challenge.best })); } catch (e) { /* ignore */ } }
+  // ---------- make the call ----------
+  const blankScore = () => ({ n: 0, right: 0, streak: 0, best: 0 });
+  const challenge = { answered: false, scored: false, call: null, scores: { umpire: blankScore(), fielder: blankScore(), drs: blankScore() } };
+  try {
+    const saved = JSON.parse(localStorage.getItem('hel-calls') || 'null');
+    if (saved) for (const k of ['umpire', 'fielder', 'drs']) if (saved[k]) challenge.scores[k] = Object.assign(blankScore(), saved[k]);
+  } catch (e) { /* storage unavailable */ }
+  function saveScore() { try { localStorage.setItem('hel-calls', JSON.stringify(challenge.scores)); } catch (e) { /* ignore */ } }
   function scoreText() {
-    $('cScore').textContent = 'Correct ' + challenge.right + ' / ' + challenge.n;
-    $('cStreak').textContent = 'Streak ' + challenge.streak + ' · best ' + challenge.best;
+    const sc = challenge.scores[stage];
+    $('cScore').textContent = 'Correct ' + sc.right + ' / ' + sc.n;
+    $('cStreak').textContent = 'Streak ' + sc.streak + ' · best ' + sc.best;
+  }
+  function setCallButtons(on) {
+    $('cBtns').querySelectorAll('button').forEach(b => { b.disabled = !on || challenge.answered; });
+  }
+  function stageButtons() {
+    document.querySelectorAll('[data-stage]').forEach(b => b.classList.toggle('on', b.dataset.stage === stage));
+    $('fielderPick').hidden = stage !== 'fielder';
+    const blind = stage !== 'drs';
+    const [bo, bn, bu] = $('cBtns').querySelectorAll('button');
+    bo.textContent = stage === 'fielder' ? 'HOWZAT! (OUT)' : 'OUT';
+    bn.textContent = stage === 'fielder' ? 'NO APPEAL (NOT OUT)' : 'NOT OUT';
+    bu.hidden = blind;
   }
   function newBall() {
-    challenge.answered = false;
+    challenge.answered = false; challenge.scored = false; challenge.call = null;
     const d = HE.randomDelivery();
-    $('cBtns').querySelectorAll('button').forEach(b => { b.disabled = false; });
     $('cResult').textContent = '';
     $('btnNext').hidden = true;
+    if (stage !== 'drs') {
+      // the player makes the on-field decision; nobody has given one yet
+      d.P.onField = 'notout';
+      if (anim.speed < 0.5) { anim.speed = 0.5; $('speed').value = '0.5'; }
+    }
+    setDelivery(d);
+    stageButtons();
     const p = d.P;
-    $('cInfo').innerHTML = 'Ball <b>' + (challenge.n + 1) + '</b> · <b>' + (p.handed === 'R' ? 'Right' : 'Left') + '-hander</b> · ' +
-      Math.round(p.speedKmh) + ' km/h ' + (p.spinType !== 'none' ? p.spinType === 'off' ? 'off-break' : p.spinType === 'leg' ? 'leg-break' : p.spinType === 'googly' ? 'googly' : 'top-spinner' : 'seam') +
-      ' · shot offered: <b>' + (p.shot ? 'yes' : 'no') + '</b> · on-field: <b>' + (p.onField === 'out' ? 'OUT' : 'NOT OUT') + '</b>. ' +
-      'What will the review show?';
-    setDelivery(d, true);
-    view.setView('hawk'); setViewButtons('hawk');
+    const kind = p.spinType !== 'none' ? ({ off: 'off-break', leg: 'leg-break', googly: 'googly', top: 'top-spinner', back: 'back-spinner' })[p.spinType] : 'seam';
+    const who = (p.handed === 'R' ? 'Right' : 'Left') + '-hander';
+    const where = stage === 'umpire' ? 'You are the umpire at the bowler\'s end. Watch (and listen), then give your decision.'
+      : stage === 'fielder' ? 'You are at ' + (HE.fieldFor(d).find(f => f.id === fielderId) || { name: 'square leg' }).name.toLowerCase() + '. Appeal or not? DRS will check you.'
+      : 'On-field: <b>' + (p.onField === 'out' ? 'OUT' : 'NOT OUT') + '</b>. What will the review show?';
+    $('cInfo').innerHTML = '<b>' + who + '</b> · ' + Math.round(p.speedKmh) + ' km/h ' + kind + ' · shot offered: <b>' + (p.shot ? 'yes' : 'no') + '</b>. ' + where;
+    scoreText();
     play();
   }
   function answer(call) {
     if (challenge.answered || !D) return;
     challenge.answered = true;
-    const truth = D.verdict.uc ? 'uc' : D.verdict.out ? 'out' : 'notout';
-    const ok = call === truth;
-    challenge.n++;
-    if (ok) { challenge.right++; challenge.streak++; challenge.best = Math.max(challenge.best, challenge.streak); } else challenge.streak = 0;
-    saveScore(); scoreText();
-    $('cBtns').querySelectorAll('button').forEach(b => { b.disabled = true; });
-    const name = { out: 'OUT', notout: 'NOT OUT', uc: "UMPIRE'S CALL (" + (D.P.onField === 'out' ? 'out' : 'not out') + ' stands)' }[truth];
-    $('cResult').innerHTML = (ok ? '✅ Correct. ' : '❌ Not quite. ') + 'The review says ' + name + '. ' + D.verdict.why;
-    $('btnNext').hidden = false;
-    // continue the replay from impact with the prediction
-    view.showPred = true;
-    anim.stopAtImpact = false;
-    anim.playing = true; anim.hold = 0.2; anim.steps = 0; anim.stepTimer = 0;
+    challenge.call = call;
+    setCallButtons(false);
+    if (stage !== 'drs') {
+      // your call becomes the on-field decision, then DRS reviews it
+      const t = anim.t;
+      const d = HE.deliver(Object.assign({}, D.P, { onField: call }));
+      D = d; view.setDelivery(D); anim.T = endTime(D);
+      anim.t = Math.min(t, D.struck ? D.impact.t : t);
+      $('cResult').innerHTML = 'You gave it <b>' + (call === 'out' ? 'OUT' : 'NOT OUT') + '</b>. Sending it to DRS…';
+    } else $('cResult').textContent = 'Reviewing…';
+    applyCamera(false);
+    // replay the end of the delivery from impact with the prediction
+    anim.t = D.struck ? Math.max(0, D.impact.t - 0.25) : anim.t;
+    anim.stopAt = null; anim.playing = true; anim.hold = 0.5; anim.steps = 0; anim.stepTimer = 0;
     $('banner').hidden = true;
     refreshPanels();
+  }
+  function scoreAnswer() {
+    challenge.scored = true;
+    const sc = challenge.scores[stage];
+    const v = D.verdict;
+    let ok, msg;
+    if (stage === 'drs') {
+      const truth = v.uc ? 'uc' : v.out ? 'out' : 'notout';
+      ok = challenge.call === truth;
+      const name = { out: 'OUT', notout: 'NOT OUT', uc: "UMPIRE'S CALL (" + (D.P.onField === 'out' ? 'out' : 'not out') + ' stands)' }[truth];
+      msg = 'The review says ' + name + '. ' + v.why;
+    } else {
+      const yours = challenge.call === 'out';
+      ok = v.out === yours;
+      const res = v.uc ? 'umpire\'s call, so your decision stands' : ok ? 'decision stands' : 'decision overturned';
+      msg = 'You gave it ' + (yours ? 'OUT' : 'NOT OUT') + '. DRS: ' + (v.out ? 'OUT' : 'NOT OUT') + ', ' + res + '. ' + v.why;
+    }
+    sc.n++;
+    if (ok) { sc.right++; sc.streak++; sc.best = Math.max(sc.best, sc.streak); } else sc.streak = 0;
+    saveScore(); scoreText();
+    $('cResult').innerHTML = (ok ? '✅ ' : '❌ ') + msg;
+    $('btnNext').hidden = false;
   }
 
   // ---------- modes ----------
@@ -294,13 +415,9 @@
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === m ? 'true' : 'false'));
     $('how').hidden = m !== 'how';
     $('challengeBar').hidden = m !== 'challenge';
-    if (m === 'challenge') { scoreText(); newBall(); }
-    if (m === 'lab') { if (labP) P = labP; view.showPred = true; syncControls(); recompute(); }
-    if (m !== 'how') requestAnimationFrame(() => { view.dirty = true; if (D) { HE.drawChart(D, chartKind); refreshPanels(); } });
-  }
-
-  function setViewButtons(name) {
-    document.querySelectorAll('.viewbar button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+    if (m === 'challenge') newBall();
+    if (m === 'lab') { if (labP) P = labP; syncControls(); recompute(); }
+    if (m !== 'how') requestAnimationFrame(() => { view.dirty = true; if (D) refreshPanels(); });
   }
 
   // ---------- wiring ----------
@@ -309,15 +426,13 @@
   readHash();
   syncControls();
   document.body.classList.add('mode-lab');
-  D = HE.deliver(P);
-  setDelivery(D, false);
-  if (!location.hash) { $('preset').value = ''; }
+  setDelivery(HE.deliver(P));
 
   $('btnPlay').addEventListener('click', play);
   $('btnReset').addEventListener('click', () => { P = Object.assign({}, HE.DEFAULTS); syncControls(); recompute(); });
   $('btnRandom').addEventListener('click', () => {
     const d = HE.randomDelivery();
-    P = Object.assign({}, d.P); syncControls(); $('preset').value = ''; setDelivery(d, true); writeHash(); play();
+    P = Object.assign({}, d.P); syncControls(); $('preset').value = ''; setDelivery(d); writeHash(); play();
   });
   $('btnLink').addEventListener('click', () => {
     writeHash();
@@ -330,33 +445,39 @@
   $('scrub').addEventListener('input', e => {
     if (!D) return;
     anim.playing = false;
-    let t = anim.T * e.target.value / 1000;
-    if (mode === 'challenge' && !challenge.answered && D.struck) t = Math.min(t, D.impact.t);
+    let t = anim.T0 + (anim.T - anim.T0) * e.target.value / 1000;
+    if (mode === 'challenge' && !challenge.answered && anim.stopAt != null) t = Math.min(t, anim.stopAt);
     anim.t = t;
-    anim.steps = t >= anim.T ? 4 : 0;
-    view.cloudOn = anim.steps >= 4;
+    anim.steps = t >= anim.T ? STEPS : 0;
+    view.cloudOn = anim.steps >= STEPS;
     view.time = t; view.dirty = true;
     $('banner').hidden = true;
     refreshPanels();
   });
-  $('showBatter').addEventListener('change', e => { view.showBatter = e.target.checked; view.dirty = true; });
+  $('showPlayers').addEventListener('change', () => { applyCamera(false); view.dirty = true; });
   $('showCloud').addEventListener('change', e => { view.showCloud = e.target.checked; view.dirty = true; refreshPanels(); });
-  document.querySelectorAll('.viewbar button').forEach(b => b.addEventListener('click', () => { view.setView(b.dataset.view); setViewButtons(b.dataset.view); }));
-  view.onUserMove = () => setViewButtons('');
+  $('audioOn').addEventListener('change', e => { HE.audioOn = e.target.checked; });
+  document.querySelectorAll('.viewbar button').forEach(b => b.addEventListener('click', () => {
+    if (mode !== 'lab') return;
+    labView = b.dataset.view; applyCamera(false);
+  }));
+  $('fielderView').addEventListener('change', e => { if (e.target.value && mode === 'lab') { labView = 'f:' + e.target.value; applyCamera(false); } });
+  view.onUserMove = () => { document.querySelectorAll('.viewbar button').forEach(b => b.classList.remove('on')); };
   document.querySelectorAll('[data-chart]').forEach(b => b.addEventListener('click', () => {
     chartKind = b.dataset.chart;
     document.querySelectorAll('[data-chart]').forEach(x => x.classList.toggle('on', x === b));
-    if (D) HE.drawChart(D, chartKind);
+    refreshPanels();
   }));
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  document.querySelectorAll('[data-stage]').forEach(b => b.addEventListener('click', () => { stage = b.dataset.stage; stageButtons(); newBall(); }));
+  $('fielderPick').addEventListener('change', e => { fielderId = e.target.value; if (!challenge.answered) { applyCamera(false); newBall(); } });
   $('cBtns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => answer(b.dataset.call)));
   $('btnNext').addEventListener('click', newBall);
-  window.addEventListener('resize', () => { view.dirty = true; if (D) { HE.drawChart(D, chartKind); refreshPanels(); } });
+  window.addEventListener('resize', () => { view.dirty = true; if (D) refreshPanels(); });
   document.addEventListener('keydown', e => {
     if (e.target.matches('input, select, textarea, button')) return;
     if (e.code === 'Space') { e.preventDefault(); play(); }
   });
   requestAnimationFrame(frame);
-  // expose for tests
-  window.HEL = { get D() { return D; }, get P() { return P; }, anim, view, setMode, play, answer };
+  window.HEL = { get D() { return D; }, get P() { return P; }, anim, view, setMode, play, answer, get stage() { return stage; }, setStage: s => { stage = s; stageButtons(); newBall(); } };
 })();

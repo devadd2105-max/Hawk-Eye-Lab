@@ -23,7 +23,7 @@
     const row = (id, res, n) => {
       const el = $(id);
       el.className = 'drs-row';
-      if (!res || steps < n) { el.querySelector('b').textContent = steps < n && res ? '…' : '—'; el.classList.add('n'); return; }
+      if (!res || steps < n) { el.querySelector('b').textContent = steps < n && res && steps > 0 ? '…' : '—'; el.classList.add('n'); return; }
       let cls = COL[res.code] || 'n';
       // outside off with no shot is not a reason for not out
       if (id === 'r-impact' && res.code === 'off' && !P.shot) cls = 'a';
@@ -35,16 +35,25 @@
     };
     const v = $('verdict'), why = $('why');
     if (!D.struck) {
-      ['r-pitch', 'r-impact', 'r-wickets'].forEach(id => row(id, null, 9));
+      ['r-edge', 'r-pitch', 'r-impact', 'r-wickets'].forEach(id => row(id, null, 9));
       v.className = 'drs-verdict ' + (D.verdict.out ? 'out' : 'notout');
       v.innerHTML = D.verdict.bowled ? 'BOWLED' : 'NO LBW<span class="sub">ball missed the batter</span>';
       why.textContent = D.verdict.why;
       return;
     }
-    row('r-pitch', D.pitching, 1);
-    row('r-impact', D.impactEval, 2);
-    row('r-wickets', D.wickets, 3);
-    if (steps < 4) { v.className = 'drs-verdict'; v.textContent = steps > 0 ? 'Reviewing…' : '—'; why.textContent = ''; return; }
+    const edgeOut = D.edgeEval && D.edgeEval.code === 'bat';
+    const er = $('r-edge');
+    er.className = 'drs-row ' + (steps < 1 ? 'n' : edgeOut ? 'r' : 'g');
+    er.querySelector('b').textContent = steps < 1 ? '…' : D.edgeEval.label;
+    if (edgeOut) {
+      ['r-pitch', 'r-impact', 'r-wickets'].forEach(id => row(id, null, 9));
+      if (steps >= 2) steps = 5;
+    } else {
+      row('r-pitch', D.pitching, 2);
+      row('r-impact', D.impactEval, 3);
+      row('r-wickets', D.wickets, 4);
+    }
+    if (steps < 5) { v.className = 'drs-verdict'; v.textContent = steps > 0 ? 'Reviewing…' : '—'; why.textContent = ''; return; }
     const out = D.verdict.out;
     const changed = out !== (P.onField === 'out');
     v.className = 'drs-verdict ' + (out ? 'out' : 'notout');
